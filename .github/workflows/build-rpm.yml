@@ -127,7 +127,13 @@ jobs:
         if: steps.check-kmod-release.outcome != 'success' || steps.check-akmod-release.outcome != 'success'
         run: |
           shopt -s nullglob
-          for patch in patches/*.patch patches/$ZFS_VERSION/*.patch
+          patches=(patches/*.patch)
+          # ZFS >= 2.4.5 ships its own akmod support upstream
+          if [ "$(printf '%s\n' 2.4.5 "$ZFS_VERSION" | sort -V | head -n1)" != 2.4.5 ]; then
+            patches+=(patches/pre-2.4.5/*.patch)
+          fi
+          patches+=(patches/$ZFS_VERSION/*.patch)
+          for patch in "${patches[@]}"
           do
             patch -p1 -d zfs-$ZFS_VERSION < $patch
             [[ $? -eq 0 ]] || exit 1
@@ -138,7 +144,9 @@ jobs:
           cd zfs-$ZFS_VERSION \
             && ./autogen.sh \
             && ./configure \
-            && make rpm-kmod rpm-akmod
+            && make rpm-akmod rpm-kmod
+          # On ZFS >= 2.4.5 both targets produce zfs-kmod-*.src.rpm from the same
+          # spec; building rpm-kmod last keeps the kmod SRPM.
       - name: Sign RPM
         if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && (steps.check-kmod-release.outcome != 'success' || steps.check-akmod-release.outcome != 'success')
         run: |
@@ -169,3 +177,4 @@ jobs:
             zfs-${{ env.ZFS_VERSION }}/akmod-zfs-*.rpm
             zfs-${{ env.ZFS_VERSION }}/kmod-zfs-${{ env.ZFS_VERSION }}*.rpm
             zfs-${{ env.ZFS_VERSION }}/zfs-akmod-*.rpm
+            zfs-${{ env.ZFS_VERSION }}/zfs-kmod-common-*.rpm
