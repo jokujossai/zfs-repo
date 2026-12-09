@@ -106,15 +106,15 @@ jobs:
       - name: Install dependencies
         if: steps.check-kmod-release.outcome != 'success' || steps.check-akmod-release.outcome != 'success'
         run: |
-          dnf install -y -q --skip-broken \
+          dnf install -y -q --setopt=install_weak_deps=False --skip-broken \
             https://kojipkgs.fedoraproject.org//packages/kernel/$KERNEL_VERSION/$KERNEL_RELEASE.fc$FEDORA_RELEASE/x86_64/kernel-$KERNEL_VERSION-$KERNEL_RELEASE.fc$FEDORA_RELEASE.x86_64.rpm \
             https://kojipkgs.fedoraproject.org//packages/kernel/$KERNEL_VERSION/$KERNEL_RELEASE.fc$FEDORA_RELEASE/x86_64/kernel-core-$KERNEL_VERSION-$KERNEL_RELEASE.fc$FEDORA_RELEASE.x86_64.rpm \
             https://kojipkgs.fedoraproject.org//packages/kernel/$KERNEL_VERSION/$KERNEL_RELEASE.fc$FEDORA_RELEASE/x86_64/kernel-devel-$KERNEL_VERSION-$KERNEL_RELEASE.fc$FEDORA_RELEASE.x86_64.rpm \
             https://kojipkgs.fedoraproject.org//packages/kernel/$KERNEL_VERSION/$KERNEL_RELEASE.fc$FEDORA_RELEASE/x86_64/kernel-modules-$KERNEL_VERSION-$KERNEL_RELEASE.fc$FEDORA_RELEASE.x86_64.rpm \
             https://kojipkgs.fedoraproject.org//packages/kernel/$KERNEL_VERSION/$KERNEL_RELEASE.fc$FEDORA_RELEASE/x86_64/kernel-modules-core-$KERNEL_VERSION-$KERNEL_RELEASE.fc$FEDORA_RELEASE.x86_64.rpm
           rpm -qa | grep -q kernel-$KERNEL_VERSION-$KERNEL_RELEASE.fc$FEDORA_RELEASE.x86_64
-          dnf install -y -q --skip-broken gcc make autoconf automake libtool rpm-build libtirpc-devel libblkid-devel libuuid-devel libudev-devel openssl-devel zlib-devel libaio-devel libattr-devel elfutils-libelf-devel python3 python3-devel python3-setuptools python3-cffi libffi-devel git ncompress libcurl-devel python3-packaging kmodtool
-          dnf install -y -q rpm-sign
+          dnf install -y -q --setopt=install_weak_deps=False --skip-broken gcc make autoconf automake libtool rpm-build libtirpc-devel libblkid-devel libuuid-devel libudev-devel openssl-devel zlib-devel libaio-devel libattr-devel elfutils-libelf-devel python3 python3-devel python3-setuptools python3-cffi libffi-devel git ncompress libcurl-devel python3-packaging kmodtool
+          dnf install -y -q --setopt=install_weak_deps=False rpm-sign
       - name: Get patches
         if: steps.check-kmod-release.outcome != 'success' || steps.check-akmod-release.outcome != 'success'
         uses: actions/checkout@v7
@@ -154,17 +154,20 @@ jobs:
           # spec; building rpm-kmod last keeps the kmod SRPM.
       - name: Smoke test (virtme-ng)
         if: steps.check-kmod-release.outcome != 'success' || steps.check-akmod-release.outcome != 'success'
-        # Experimental: does not block releases yet.
-        continue-on-error: true
         timeout-minutes: 15
         run: |
           set -x
           KVER=$KERNEL_VERSION-$KERNEL_RELEASE.fc$FEDORA_RELEASE.x86_64
-          ls -l /dev/kvm || echo "no /dev/kvm, qemu falls back to TCG"
-          dnf install -y -q virtme-ng qemu-system-x86-core virtiofsd busybox
-          dnf install -y -q zfs-$ZFS_VERSION/kmod-zfs-$KVER-*.x86_64.rpm
+          ls -l /dev/kvm || true
+          if [ -w /dev/kvm ]; then echo "KVM available"; else echo "::warning::no usable /dev/kvm, qemu falls back to TCG"; fi
+          dnf install -y -q --setopt=install_weak_deps=False virtme-ng qemu-system-x86-core virtiofsd busybox
+          dnf install -y -q --setopt=install_weak_deps=False zfs-$ZFS_VERSION/kmod-zfs-$KVER-*.x86_64.rpm
           rpm -ql kmod-zfs-$KVER | grep '\.ko'
-          timeout 600 vng --verbose --memory 2G -r /lib/modules/$KVER/vmlinuz \
+          vng --version
+          # Distro kernels may hang at ACPI init on qemu microvm; use a regular machine.
+          VNG="vng --verbose --disable-microvm --memory 2G -r /lib/modules/$KVER/vmlinuz"
+          $VNG --dry-run -- true || true
+          timeout 300 $VNG \
             -- "modprobe zfs && echo SMOKE_ZFS_VERSION=\$(cat /sys/module/zfs/version)" \
             2>&1 | tee vng.log
           grep -q "^SMOKE_ZFS_VERSION=$ZFS_VERSION-" vng.log
