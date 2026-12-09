@@ -166,7 +166,6 @@ jobs:
         run: |
           set -o pipefail
           useradd -m zts
-          echo 'zts ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/zts
           mkdir -p zts-results
           vng --verbose --disable-microvm --memory 8G -r /lib/modules/$KVER/vmlinuz \
             --rwdir "$PWD/zts-results" \
