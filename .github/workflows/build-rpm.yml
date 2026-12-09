@@ -121,6 +121,7 @@ jobs:
         with:
           sparse-checkout: |
             patches/**
+            tests/**
           sparse-checkout-cone-mode: false
       - name: Download source
         if: steps.check-kmod-release.outcome != 'success' || steps.check-akmod-release.outcome != 'success'
@@ -152,6 +153,19 @@ jobs:
             && make rpm-akmod rpm-kmod
           # On ZFS >= 2.4.5 both targets produce zfs-kmod-*.src.rpm from the same
           # spec; building rpm-kmod last keeps the kmod SRPM.
+      - name: Build test RPMs
+        # Userspace (zfs, libzfs, zfs-test, ...) is only needed for testing and
+        # is kept out of zfs-$ZFS_VERSION/ so it is never signed or released.
+        if: steps.check-kmod-release.outcome != 'success' || steps.check-akmod-release.outcome != 'success'
+        run: |
+          cd zfs-$ZFS_VERSION
+          ls *.rpm > ../release-rpms.txt
+          make rpm-utils
+          mkdir -p ../test-rpms
+          for f in *.rpm; do
+            grep -qxF "$f" ../release-rpms.txt || mv "$f" ../test-rpms/
+          done
+          ls ../test-rpms
       - name: Smoke test (virtme-ng)
         if: steps.check-kmod-release.outcome != 'success' || steps.check-akmod-release.outcome != 'success'
         timeout-minutes: 15
@@ -161,16 +175,16 @@ jobs:
           ls -l /dev/kvm || true
           if [ -w /dev/kvm ]; then echo "KVM available"; else echo "::warning::no usable /dev/kvm, qemu falls back to TCG"; fi
           dnf install -y -q --setopt=install_weak_deps=False virtme-ng qemu-system-x86-core virtiofsd busybox
-          dnf install -y -q --setopt=install_weak_deps=False zfs-$ZFS_VERSION/kmod-zfs-$KVER-*.x86_64.rpm
+          dnf install -y -q --setopt=install_weak_deps=False \
+            zfs-$ZFS_VERSION/kmod-zfs-$KVER-*.x86_64.rpm \
+            $(ls test-rpms/*.rpm | grep -v -e '\.src\.rpm$' -e '-debug')
           rpm -ql kmod-zfs-$KVER | grep '\.ko'
           vng --version
           # Distro kernels may hang at ACPI init on qemu microvm; use a regular machine.
-          VNG="vng --verbose --disable-microvm --memory 2G -r /lib/modules/$KVER/vmlinuz"
-          $VNG --dry-run -- true || true
-          timeout 300 $VNG \
-            -- "modprobe zfs && echo SMOKE_ZFS_VERSION=\$(cat /sys/module/zfs/version)" \
-            2>&1 | tee vng.log
-          grep -q "^SMOKE_ZFS_VERSION=$ZFS_VERSION-" vng.log
+          set -o pipefail
+          timeout 300 vng --verbose --disable-microvm --memory 2G -r /lib/modules/$KVER/vmlinuz \
+            -- "./tests/smoke.sh $ZFS_VERSION" 2>&1 | tee vng.log
+          grep -q "^SMOKE_OK" vng.log
       - name: Sign RPM
         if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && (steps.check-kmod-release.outcome != 'success' || steps.check-akmod-release.outcome != 'success')
         run: |
