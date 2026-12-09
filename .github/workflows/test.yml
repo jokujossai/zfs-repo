@@ -1,0 +1,182 @@
+name: Test RPM
+
+on:
+  workflow_call:
+    inputs:
+      zfs_version:
+        required: true
+        type: string
+      fedora_release:
+        required: true
+        type: string
+      kernel_version:
+        required: true
+        type: string
+      kernel_release:
+        required: true
+        type: string
+      source:
+        description: "'artifact' or 'release'"
+        type: string
+        default: artifact
+      run_id:
+        description: 'Run id to download the artifact from (default: this run)'
+        type: string
+        default: ''
+      zts_runfile:
+        description: ZFS Test Suite runfile ('' to skip ZTS)
+        type: string
+        default: sanity
+  workflow_dispatch:
+    inputs:
+      zfs_version:
+        description: 'ZFS version (e.g. 2.4.5)'
+        required: true
+        type: string
+      fedora_release:
+        description: 'Fedora release (e.g. 45)'
+        required: true
+        type: string
+      kernel_version:
+        description: 'Kernel version (e.g. 7.3.4)'
+        required: true
+        type: string
+      kernel_release:
+        description: 'Kernel release (e.g. 300)'
+        required: true
+        type: string
+      source:
+        description: 'Where to get the RPMs'
+        type: choice
+        options: [release, artifact]
+        default: release
+      run_id:
+        description: 'Build run id (source=artifact)'
+        type: string
+        default: ''
+      zts_runfile:
+        description: "ZFS Test Suite runfile ('' to skip ZTS)"
+        type: string
+        default: sanity
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  test:
+    name: Test ${{ matrix.variant }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    container:
+      image: registry.fedoraproject.org/fedora-toolbox:${{ inputs.fedora_release }}
+      # Exposes /dev/kvm (if present) and lets virtiofsd set up namespaces.
+      options: --privileged
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [kmod, akmod]
+
+    env:
+      KERNEL_VERSION: ${{ inputs.kernel_version }}
+      KERNEL_RELEASE: ${{ inputs.kernel_release }}
+      FEDORA_RELEASE: ${{ inputs.fedora_release }}
+      ZFS_VERSION: ${{ inputs.zfs_version }}
+      KVER: ${{ inputs.kernel_version }}-${{ inputs.kernel_release }}.fc${{ inputs.fedora_release }}.x86_64
+
+    steps:
+      - name: Install dependencies
+        run: |
+          if [ -w /dev/kvm ]; then echo "KVM available"; else echo "::warning::no usable /dev/kvm, qemu falls back to TCG"; fi
+          dnf install -y -q --setopt=install_weak_deps=False --skip-broken \
+            https://kojipkgs.fedoraproject.org//packages/kernel/$KERNEL_VERSION/$KERNEL_RELEASE.fc$FEDORA_RELEASE/x86_64/kernel-$KERNEL_VERSION-$KERNEL_RELEASE.fc$FEDORA_RELEASE.x86_64.rpm \
+            https://kojipkgs.fedoraproject.org//packages/kernel/$KERNEL_VERSION/$KERNEL_RELEASE.fc$FEDORA_RELEASE/x86_64/kernel-core-$KERNEL_VERSION-$KERNEL_RELEASE.fc$FEDORA_RELEASE.x86_64.rpm \
+            https://kojipkgs.fedoraproject.org//packages/kernel/$KERNEL_VERSION/$KERNEL_RELEASE.fc$FEDORA_RELEASE/x86_64/kernel-devel-$KERNEL_VERSION-$KERNEL_RELEASE.fc$FEDORA_RELEASE.x86_64.rpm \
+            https://kojipkgs.fedoraproject.org//packages/kernel/$KERNEL_VERSION/$KERNEL_RELEASE.fc$FEDORA_RELEASE/x86_64/kernel-modules-$KERNEL_VERSION-$KERNEL_RELEASE.fc$FEDORA_RELEASE.x86_64.rpm \
+            https://kojipkgs.fedoraproject.org//packages/kernel/$KERNEL_VERSION/$KERNEL_RELEASE.fc$FEDORA_RELEASE/x86_64/kernel-modules-core-$KERNEL_VERSION-$KERNEL_RELEASE.fc$FEDORA_RELEASE.x86_64.rpm
+          rpm -qa | grep -q kernel-$KVER
+          # userspace + ZTS build deps
+          dnf install -y -q --setopt=install_weak_deps=False gcc make autoconf automake libtool libtirpc-devel libblkid-devel libuuid-devel libudev-devel openssl-devel zlib-devel libaio-devel libattr-devel elfutils-libelf-devel python3 python3-devel libffi-devel ncompress libcurl-devel python3-packaging
+          # ZTS runtime deps (from zfs-test Requires) + VM
+          dnf install -y -q --setopt=install_weak_deps=False parted lsscsi mdadm bc ksh fio acl sudo sysstat libaio \
+            virtme-ng qemu-system-x86-core virtiofsd busybox gh
+      - name: Get tests
+        uses: actions/checkout@v7
+        with:
+          sparse-checkout: |
+            tests/**
+          sparse-checkout-cone-mode: false
+      - name: Download RPMs (artifact)
+        if: inputs.source == 'artifact'
+        uses: actions/download-artifact@v8
+        with:
+          name: zfs-${{ env.ZFS_VERSION }}_kernel-${{ env.KERNEL_VERSION }}-${{ env.KERNEL_RELEASE }}.fc${{ env.FEDORA_RELEASE }}.x86_64
+          path: rpms
+          run-id: ${{ inputs.run_id || github.run_id }}
+          github-token: ${{ github.token }}
+      - name: Download RPMs (release)
+        if: inputs.source == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "${{ matrix.variant }}" = kmod ]; then
+            tag="zfs-${ZFS_VERSION}_kernel-${KVER}"
+          else
+            tag="zfs-${ZFS_VERSION}_fc${FEDORA_RELEASE}_akmod"
+          fi
+          gh release download "$tag" -R "$GITHUB_REPOSITORY" -D rpms
+      - name: Install kmod
+        if: matrix.variant == 'kmod'
+        run: |
+          ls rpms
+          dnf install -y -q --setopt=install_weak_deps=False rpms/kmod-zfs-$KVER-*.x86_64.rpm
+          rpm -ql kmod-zfs-$KVER | grep '\.ko'
+      - name: Install akmod and build module
+        if: matrix.variant == 'akmod'
+        run: |
+          shopt -s nullglob
+          ls rpms
+          pkgs=(rpms/akmod-zfs-*.rpm rpms/kmod-zfs-$ZFS_VERSION-*.rpm rpms/zfs-kmod-common-*.rpm)
+          dnf install -y -q --setopt=install_weak_deps=False "${pkgs[@]}"
+          akmods --force --kernels "$KVER" || { cat /var/cache/akmods/zfs/*.log; exit 1; }
+          rpm -q kmod-zfs-$KVER
+          modinfo -k "$KVER" zfs | head -5
+      - name: Build userspace and ZTS from source
+        run: |
+          curl -Lfs -O https://github.com/openzfs/zfs/releases/download/zfs-$ZFS_VERSION/zfs-$ZFS_VERSION.tar.gz
+          tar -xzf zfs-$ZFS_VERSION.tar.gz
+          cd zfs-$ZFS_VERSION
+          ./configure -q --with-config=user --disable-pyzfs \
+            --prefix=/usr --sysconfdir=/etc --localstatedir=/var --libdir=/usr/lib64
+          make -s -j$(nproc)
+          make -s install
+          ldconfig
+          zfs version || true
+      - name: Smoke test
+        timeout-minutes: 10
+        run: |
+          set -o pipefail
+          # Distro kernels may hang at ACPI init on qemu microvm; use a regular machine.
+          timeout 300 vng --verbose --disable-microvm --memory 2G -r /lib/modules/$KVER/vmlinuz \
+            -- "./tests/smoke.sh $ZFS_VERSION" 2>&1 | tee smoke.log
+          grep -q "^SMOKE_OK" smoke.log
+      - name: ZFS Test Suite (${{ inputs.zts_runfile }})
+        if: inputs.zts_runfile != ''
+        timeout-minutes: 90
+        run: |
+          set -o pipefail
+          useradd -m zts
+          echo 'zts ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/zts
+          mkdir -p zts-results
+          vng --verbose --disable-microvm --memory 8G -r /lib/modules/$KVER/vmlinuz \
+            --rwdir "$PWD/zts-results" \
+            -- "./tests/zts.sh ${{ inputs.zts_runfile }} $PWD/zts-results" 2>&1 | tee zts.log
+          grep -q "^ZTS_EXIT=0" zts.log
+      - name: Upload ZTS results
+        if: always() && inputs.zts_runfile != ''
+        uses: actions/upload-artifact@v7
+        with:
+          name: zts-results-${{ matrix.variant }}-${{ env.KVER }}
+          path: zts-results
+          retention-days: 7
+          if-no-files-found: ignore
