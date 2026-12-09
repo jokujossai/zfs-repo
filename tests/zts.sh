@@ -9,11 +9,14 @@ runfile="$1"
 results="${2:-}"
 
 modprobe zfs || exit 1
-# Write the sudo rule inside the VM; a rule written in the container is not
-# picked up by sudo in the guest.
-echo 'zts ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/zts
-chmod 0440 /etc/sudoers.d/zts
-runuser -u zts -- sudo -n id -un || exit 1
+# virtme-ng replaces /etc/sudoers in the guest (without sudoers.d), so add
+# the rule to that file directly.
+echo 'zts ALL=(ALL) NOPASSWD: ALL' >> /etc/sudoers
+runuser -u zts -- sudo -n id -un || {
+  grep sudoers /proc/mounts
+  cat /etc/sudoers
+  exit 1
+}
 rc=0
 runuser -u zts -- /usr/share/zfs/zfs-tests.sh -vKR -s 3G -r "$runfile" || rc=$?
 if [ -n "$results" ]; then
