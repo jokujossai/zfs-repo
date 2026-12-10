@@ -9,6 +9,9 @@ runfile="$1"
 results="${2:-}"
 
 modprobe zfs || exit 1
+# ZTS layers loop devices on sparse files; loop is a module on Fedora kernels.
+modprobe loop || exit 1
+ls -l /dev/loop-control
 # virtme-ng replaces /etc/sudoers in the guest (without sudoers.d), so add
 # the rule to that file directly.
 echo 'zts ALL=(ALL) NOPASSWD: ALL' >> /etc/sudoers
