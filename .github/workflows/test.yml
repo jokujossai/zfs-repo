@@ -99,7 +99,7 @@ jobs:
           dnf install -y -q --setopt=install_weak_deps=False gcc make autoconf automake libtool libtirpc-devel libblkid-devel libuuid-devel libudev-devel openssl-devel zlib-devel libaio-devel libattr-devel elfutils-libelf-devel python3 python3-devel libffi-devel ncompress libcurl-devel python3-packaging
           # ZTS runtime deps (from zfs-test Requires) + VM
           dnf install -y -q --setopt=install_weak_deps=False parted lsscsi mdadm bc ksh fio acl sudo sysstat libaio \
-            jq pax util-linux-script xxhash attr e2fsprogs cryptsetup nfs-utils xfsprogs pamtester \
+            jq util-linux-script xxhash attr e2fsprogs cryptsetup nfs-utils xfsprogs pamtester \
             virtme-ng qemu-system-x86-core virtiofsd busybox gh
       - name: Get tests
         uses: actions/checkout@v7
