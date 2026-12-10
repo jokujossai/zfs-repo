@@ -96,7 +96,7 @@ jobs:
             https://kojipkgs.fedoraproject.org//packages/kernel/$KERNEL_VERSION/$KERNEL_RELEASE.fc$FEDORA_RELEASE/x86_64/kernel-modules-core-$KERNEL_VERSION-$KERNEL_RELEASE.fc$FEDORA_RELEASE.x86_64.rpm
           rpm -qa | grep -q kernel-$KVER
           # userspace + ZTS build deps
-          dnf install -y -q --setopt=install_weak_deps=False gcc make autoconf automake libtool libtirpc-devel libblkid-devel libuuid-devel libudev-devel openssl-devel zlib-devel libaio-devel libattr-devel elfutils-libelf-devel python3 python3-devel libffi-devel ncompress libcurl-devel python3-packaging
+          dnf install -y -q --setopt=install_weak_deps=False gcc make autoconf automake libtool libtirpc-devel libblkid-devel libuuid-devel libudev-devel openssl-devel zlib-devel libaio-devel libattr-devel elfutils-libelf-devel python3 python3-devel python3-setuptools python3-cffi libffi-devel ncompress libcurl-devel python3-packaging
           # ZTS runtime deps (from zfs-test Requires) + VM
           dnf install -y -q --setopt=install_weak_deps=False parted lsscsi mdadm bc ksh fio acl sudo sysstat libaio \
             jq util-linux-script xxhash attr e2fsprogs cryptsetup nfs-utils xfsprogs pamtester \
@@ -147,7 +147,7 @@ jobs:
           curl -Lfs -O https://github.com/openzfs/zfs/releases/download/zfs-$ZFS_VERSION/zfs-$ZFS_VERSION.tar.gz
           tar -xzf zfs-$ZFS_VERSION.tar.gz
           cd zfs-$ZFS_VERSION
-          ./configure -q --with-config=user --disable-pyzfs \
+          ./configure -q --with-config=user --enable-pyzfs \
             --prefix=/usr --sysconfdir=/etc --localstatedir=/var --libdir=/usr/lib64
           make -s -j$(nproc)
           make -s install

@@ -12,6 +12,13 @@ modprobe zfs || exit 1
 # ZTS layers loop devices on sparse files; loop is a module on Fedora kernels.
 modprobe loop || exit 1
 ls -l /dev/loop-control
+# Tests add users/groups; writing /etc/shadow over virtiofs fails, so put a
+# tmpfs-backed overlay on /etc.
+mkdir -p /run/etc-ovl
+mount -t tmpfs tmpfs /run/etc-ovl
+mkdir -p /run/etc-ovl/upper /run/etc-ovl/work
+mount -t overlay overlay \
+  -o lowerdir=/etc,upperdir=/run/etc-ovl/upper,workdir=/run/etc-ovl/work /etc || exit 1
 # virtme-ng replaces /etc/sudoers in the guest (without sudoers.d), so add
 # the rule to that file directly.
 echo 'zts ALL=(ALL) NOPASSWD: ALL' >> /etc/sudoers
