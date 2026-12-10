@@ -23,7 +23,8 @@ runuser -u zts -- sudo -n id -un || {
 rc=0
 runuser -u zts -- /usr/share/zfs/zfs-tests.sh -vKR -s 3G -r "$runfile" || rc=$?
 if [ -n "$results" ]; then
-  cp -r /var/tmp/test_results/. "$results"/ || true
+  # Log paths contain ':' which upload-artifact rejects; ship a tarball.
+  tar -C /var/tmp -czf "$results/zts-results.tar.gz" test_results || true
 fi
 echo "ZTS_EXIT=$rc"
 exit "$rc"

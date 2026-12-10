@@ -99,6 +99,7 @@ jobs:
           dnf install -y -q --setopt=install_weak_deps=False gcc make autoconf automake libtool libtirpc-devel libblkid-devel libuuid-devel libudev-devel openssl-devel zlib-devel libaio-devel libattr-devel elfutils-libelf-devel python3 python3-devel libffi-devel ncompress libcurl-devel python3-packaging
           # ZTS runtime deps (from zfs-test Requires) + VM
           dnf install -y -q --setopt=install_weak_deps=False parted lsscsi mdadm bc ksh fio acl sudo sysstat libaio \
+            jq pax util-linux-script xxhash attr e2fsprogs cryptsetup nfs-utils xfsprogs pamtester \
             virtme-ng qemu-system-x86-core virtiofsd busybox gh
       - name: Get tests
         uses: actions/checkout@v7
@@ -167,7 +168,8 @@ jobs:
           set -o pipefail
           useradd -m zts
           mkdir -p zts-results
-          vng --verbose --disable-microvm --memory 8G -r /lib/modules/$KVER/vmlinuz \
+          # --rw: ZTS mounts test pools under / (e.g. /testpool); the container is throwaway.
+          vng --verbose --disable-microvm --rw --memory 8G -r /lib/modules/$KVER/vmlinuz \
             --rwdir "$PWD/zts-results" \
             -- "./tests/zts.sh ${{ inputs.zts_runfile }} $PWD/zts-results" 2>&1 | tee zts.log
           grep -q "^ZTS_EXIT=0" zts.log
