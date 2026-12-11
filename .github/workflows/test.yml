@@ -167,10 +167,16 @@ jobs:
         run: |
           set -o pipefail
           useradd -m zts
-          mkdir -p zts-results
+          mkdir -p zts-results zts-disks
+          # Test disks backed by files on the runner disk (not tmpfs loop devices).
+          disks=()
+          for i in 0 1 2; do
+            truncate -s 3G zts-disks/zts$i.img
+            disks+=(--disk "zts$i=$PWD/zts-disks/zts$i.img")
+          done
           # --rw: ZTS mounts test pools under / (e.g. /testpool); the container is throwaway.
           vng --verbose --disable-microvm --rw --memory 8G -r /lib/modules/$KVER/vmlinuz \
-            --rwdir "$PWD/zts-results" \
+            --rwdir "$PWD/zts-results" "${disks[@]}" \
             -- "./tests/zts.sh ${{ inputs.zts_runfile }} $PWD/zts-results" 2>&1 | tee zts.log
           grep -q "^ZTS_EXIT=0" zts.log
       - name: Upload ZTS results

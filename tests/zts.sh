@@ -27,8 +27,14 @@ runuser -u zts -- sudo -n id -un || {
   cat /etc/sudoers
   exit 1
 }
+# Use the virtio-scsi disks attached with vng --disk (the root is virtiofs,
+# so every block disk here is a test disk).
+lsblk -d -o NAME,TYPE,SIZE,DISC-GRAN,DISC-MAX
+disks="$(lsblk -dn -o NAME,TYPE | awk '$2 == "disk" && $1 !~ /^(loop|zram|zd)/ {print $1}' | xargs)"
+[ "$(echo $disks | wc -w)" -ge 3 ] || { echo "expected 3 test disks, got: $disks"; exit 1; }
+
 rc=0
-runuser -u zts -- /usr/share/zfs/zfs-tests.sh -vKR -s 3G -r "$runfile" || rc=$?
+runuser -u zts -- env DISKS="$disks" /usr/share/zfs/zfs-tests.sh -vKR -r "$runfile" || rc=$?
 if [ -n "$results" ]; then
   # Log paths contain ':' which upload-artifact rejects; ship a tarball.
   tar -C /var/tmp -czf "$results/zts-results.tar.gz" test_results || true
