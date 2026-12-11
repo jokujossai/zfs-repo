@@ -1,0 +1,100 @@
+name: Build RPM
+
+on:
+  workflow_call:
+    inputs:
+      zfs_version:
+        required: true
+        type: string
+      fedora_release:
+        required: true
+        type: string
+      kernel_version:
+        required: true
+        type: string
+      kernel_release:
+        required: true
+        type: string
+  workflow_dispatch:
+    inputs:
+      zfs_version:
+        description: 'ZFS version (e.g. 2.4.5)'
+        required: true
+        type: string
+      fedora_release:
+        description: 'Fedora release (e.g. 45)'
+        required: true
+        type: string
+      kernel_version:
+        description: 'Kernel version (e.g. 7.3.4)'
+        required: true
+        type: string
+      kernel_release:
+        description: 'Kernel release (e.g. 300)'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build RPM
+    runs-on: ubuntu-latest
+    container: registry.fedoraproject.org/fedora-toolbox:${{ inputs.fedora_release }}
+
+    env:
+      KERNEL_VERSION: ${{ inputs.kernel_version }}
+      KERNEL_RELEASE: ${{ inputs.kernel_release }}
+      FEDORA_RELEASE: ${{ inputs.fedora_release }}
+      ZFS_VERSION: ${{ inputs.zfs_version }}
+
+    steps:
+      - name: Install dependencies
+        run: |
+          dnf install -y -q --setopt=install_weak_deps=False --skip-broken \
+            https://kojipkgs.fedoraproject.org//packages/kernel/$KERNEL_VERSION/$KERNEL_RELEASE.fc$FEDORA_RELEASE/x86_64/kernel-$KERNEL_VERSION-$KERNEL_RELEASE.fc$FEDORA_RELEASE.x86_64.rpm \
+            https://kojipkgs.fedoraproject.org//packages/kernel/$KERNEL_VERSION/$KERNEL_RELEASE.fc$FEDORA_RELEASE/x86_64/kernel-core-$KERNEL_VERSION-$KERNEL_RELEASE.fc$FEDORA_RELEASE.x86_64.rpm \
+            https://kojipkgs.fedoraproject.org//packages/kernel/$KERNEL_VERSION/$KERNEL_RELEASE.fc$FEDORA_RELEASE/x86_64/kernel-devel-$KERNEL_VERSION-$KERNEL_RELEASE.fc$FEDORA_RELEASE.x86_64.rpm \
+            https://kojipkgs.fedoraproject.org//packages/kernel/$KERNEL_VERSION/$KERNEL_RELEASE.fc$FEDORA_RELEASE/x86_64/kernel-modules-$KERNEL_VERSION-$KERNEL_RELEASE.fc$FEDORA_RELEASE.x86_64.rpm \
+            https://kojipkgs.fedoraproject.org//packages/kernel/$KERNEL_VERSION/$KERNEL_RELEASE.fc$FEDORA_RELEASE/x86_64/kernel-modules-core-$KERNEL_VERSION-$KERNEL_RELEASE.fc$FEDORA_RELEASE.x86_64.rpm
+          rpm -qa | grep -q kernel-$KERNEL_VERSION-$KERNEL_RELEASE.fc$FEDORA_RELEASE.x86_64
+          dnf install -y -q --setopt=install_weak_deps=False --skip-broken gcc make autoconf automake libtool rpm-build libtirpc-devel libblkid-devel libuuid-devel libudev-devel openssl-devel zlib-devel libaio-devel libattr-devel elfutils-libelf-devel python3 python3-devel python3-setuptools python3-cffi libffi-devel git ncompress libcurl-devel python3-packaging kmodtool
+      - name: Get patches
+        uses: actions/checkout@v7
+        with:
+          sparse-checkout: |
+            patches/**
+          sparse-checkout-cone-mode: false
+      - name: Download source
+        run: curl -Lfs -O https://github.com/openzfs/zfs/releases/download/zfs-$ZFS_VERSION/zfs-$ZFS_VERSION.tar.gz
+      - name: Extract sources
+        run: tar -xzf zfs-$ZFS_VERSION.tar.gz
+      - name: Apply patches
+        run: |
+          shopt -s nullglob
+          patches=(patches/*.patch)
+          # ZFS >= 2.4.5 ships its own akmod support upstream
+          if [ "$(printf '%s\n' 2.4.5 "$ZFS_VERSION" | sort -V | head -n1)" != 2.4.5 ]; then
+            patches+=(patches/pre-2.4.5/*.patch)
+          fi
+          patches+=(patches/$ZFS_VERSION/*.patch)
+          for patch in "${patches[@]}"
+          do
+            patch -p1 -d zfs-$ZFS_VERSION < $patch
+            [[ $? -eq 0 ]] || exit 1
+          done
+      - name: Build
+        run: |
+          cd zfs-$ZFS_VERSION \
+            && ./autogen.sh \
+            && ./configure \
+            && make rpm-akmod rpm-kmod
+          # On ZFS >= 2.4.5 both targets produce zfs-kmod-*.src.rpm from the same
+          # spec; building rpm-kmod last keeps the kmod SRPM.
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: zfs-${{ env.ZFS_VERSION }}_kernel-${{ env.KERNEL_VERSION }}-${{ env.KERNEL_RELEASE }}.fc${{ env.FEDORA_RELEASE }}.x86_64
+          path: zfs-${{ env.ZFS_VERSION }}/*.rpm
+          retention-days: 7
