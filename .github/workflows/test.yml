@@ -172,7 +172,7 @@ jobs:
           disks=()
           for i in 0 1 2; do
             truncate -s 3G zts-disks/zts$i.img
-            disks+=(--disk "zts$i=$PWD/zts-disks/zts$i.img")
+            disks+=(--disk "$PWD/zts-disks/zts$i.img")
           done
           # --rw: ZTS mounts test pools under / (e.g. /testpool); the container is throwaway.
           vng --verbose --disable-microvm --rw --memory 8G -r /lib/modules/$KVER/vmlinuz \
