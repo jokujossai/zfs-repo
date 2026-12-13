@@ -43,7 +43,10 @@ jobs:
       kernel_release: ${{ (github.event_name != 'workflow_dispatch' || inputs.kernelRelease == 'latest') && steps.kernel-release.outputs.kernel_release || inputs.kernelRelease }}
       zfs_version: ${{ (github.event_name != 'workflow_dispatch' || inputs.zfsVersion == 'latest') && steps.zfs-release.outputs.zfs_version || inputs.zfsVersion }}
       kmod_exists: ${{ steps.check-kmod-release.outcome == 'success' }}
+      kmod_exists_aarch64: ${{ steps.check-kmod-release-aarch64.outcome == 'success' }}
       akmod_exists: ${{ steps.check-akmod-release.outcome == 'success' }}
+      # JSON list of architectures that need a build, e.g. ["x86_64","aarch64"].
+      arches: ${{ steps.arches.outputs.arches }}
 
     steps:
       - name: Fetch Fedora CoreOS release
@@ -87,6 +90,16 @@ jobs:
           ZFS_VERSION: ${{ (github.event_name != 'workflow_dispatch' || inputs.zfsVersion == 'latest') && steps.zfs-release.outputs.zfs_version || inputs.zfsVersion }}
         run: curl -sf "https://api.github.com/repos/${{ github.repository }}/releases/tags/zfs-${ZFS_VERSION}_kernel-${KERNEL_VERSION}-${KERNEL_RELEASE}.fc${FEDORA_RELEASE}.x86_64"
         continue-on-error: true
+      - name: Check if aarch64 kmod release exists
+        id: check-kmod-release-aarch64
+        if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        env:
+          KERNEL_VERSION: ${{ (github.event_name != 'workflow_dispatch' || inputs.kernelVersion == 'latest') && steps.kernel-release.outputs.kernel_version || inputs.kernelVersion }}
+          KERNEL_RELEASE: ${{ (github.event_name != 'workflow_dispatch' || inputs.kernelRelease == 'latest') && steps.kernel-release.outputs.kernel_release || inputs.kernelRelease }}
+          FEDORA_RELEASE: ${{ (github.event_name != 'workflow_dispatch' || inputs.fedoraRelease == 'latest') && steps.coreos-release.outputs.fedora_release || inputs.fedoraRelease }}
+          ZFS_VERSION: ${{ (github.event_name != 'workflow_dispatch' || inputs.zfsVersion == 'latest') && steps.zfs-release.outputs.zfs_version || inputs.zfsVersion }}
+        run: curl -sf "https://api.github.com/repos/${{ github.repository }}/releases/tags/zfs-${ZFS_VERSION}_kernel-${KERNEL_VERSION}-${KERNEL_RELEASE}.fc${FEDORA_RELEASE}.aarch64"
+        continue-on-error: true
       - name: Check if akmod release exists
         id: check-akmod-release
         if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
@@ -95,13 +108,34 @@ jobs:
           ZFS_VERSION: ${{ (github.event_name != 'workflow_dispatch' || inputs.zfsVersion == 'latest') && steps.zfs-release.outputs.zfs_version || inputs.zfsVersion }}
         run: curl -sf "https://api.github.com/repos/${{ github.repository }}/releases/tags/zfs-${ZFS_VERSION}_fc${FEDORA_RELEASE}_akmod"
         continue-on-error: true
+      - name: Select architectures to build
+        id: arches
+        # Checks are skipped outside the default branch (outcome 'skipped'), so everything is built there.
+        run: |
+          arches=()
+          if [ "${{ steps.check-kmod-release.outcome }}" != success ] || [ "${{ steps.check-akmod-release.outcome }}" != success ]; then
+            arches+=(x86_64)  # the akmod release is published from the x86_64 build
+          fi
+          if [ "${{ steps.check-kmod-release-aarch64.outcome }}" != success ]; then
+            arches+=(aarch64)
+          fi
+          if [ ${#arches[@]} -eq 0 ]; then
+            echo 'arches=[]' >> $GITHUB_OUTPUT
+          else
+            echo "arches=$(printf '%s\n' "${arches[@]}" | jq -R . | jq -sc .)" >> $GITHUB_OUTPUT
+          fi
 
   build:
     needs: check_version
-    # Skip when both releases already exist.
-    if: needs.check_version.outputs.kmod_exists != 'true' || needs.check_version.outputs.akmod_exists != 'true'
+    # Skip when every release already exists.
+    if: needs.check_version.outputs.arches != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: ${{ fromJSON(needs.check_version.outputs.arches) }}
     uses: ./.github/workflows/build.yml
     with:
+      arch: ${{ matrix.arch }}
       zfs_version: ${{ needs.check_version.outputs.zfs_version }}
       fedora_release: ${{ needs.check_version.outputs.fedora_release }}
       kernel_version: ${{ needs.check_version.outputs.kernel_version }}
@@ -109,8 +143,15 @@ jobs:
 
   test:
     needs: [check_version, build]
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: ${{ fromJSON(needs.check_version.outputs.arches) }}
     uses: ./.github/workflows/test.yml
     with:
+      arch: ${{ matrix.arch }}
+      # Full ZTS only on x86_64 (KVM); aarch64 runs the smoke test under TCG.
+      zts_runfile: ${{ matrix.arch == 'x86_64' && 'sanity' || '' }}
       zfs_version: ${{ needs.check_version.outputs.zfs_version }}
       fedora_release: ${{ needs.check_version.outputs.fedora_release }}
       kernel_version: ${{ needs.check_version.outputs.kernel_version }}
@@ -119,7 +160,11 @@ jobs:
 
   release:
     needs: [check_version, test]
-    name: Release
+    name: Release (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: ${{ fromJSON(needs.check_version.outputs.arches) }}
     # Releases are only made from the default branch.
     if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     runs-on: ubuntu-latest
@@ -130,12 +175,13 @@ jobs:
       KERNEL_RELEASE: ${{ needs.check_version.outputs.kernel_release }}
       FEDORA_RELEASE: ${{ needs.check_version.outputs.fedora_release }}
       ZFS_VERSION: ${{ needs.check_version.outputs.zfs_version }}
+      ARCH: ${{ matrix.arch }}
 
     steps:
       - name: Download build artifact
         uses: actions/download-artifact@v8
         with:
-          name: zfs-${{ env.ZFS_VERSION }}_kernel-${{ env.KERNEL_VERSION }}-${{ env.KERNEL_RELEASE }}.fc${{ env.FEDORA_RELEASE }}.x86_64
+          name: zfs-${{ env.ZFS_VERSION }}_kernel-${{ env.KERNEL_VERSION }}-${{ env.KERNEL_RELEASE }}.fc${{ env.FEDORA_RELEASE }}.${{ env.ARCH }}
           path: zfs-${{ env.ZFS_VERSION }}
       - name: Sign RPM
         run: |
@@ -143,16 +189,19 @@ jobs:
           echo "${{ secrets.GPG_PRIVATE_KEY }}" | gpg --import
           rpmsign --define "_gpg_name zfs-repo" --addsign zfs-$ZFS_VERSION/*.rpm
       - name: Release kmod
-        if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && needs.check_version.outputs.kmod_exists != 'true'
+        if: >-
+          github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+          ((matrix.arch == 'x86_64' && needs.check_version.outputs.kmod_exists != 'true') ||
+           (matrix.arch == 'aarch64' && needs.check_version.outputs.kmod_exists_aarch64 != 'true'))
         uses: softprops/action-gh-release@v3
         with:
-          name: "Fedora ${{ env.FEDORA_RELEASE }}, ZFS ${{ env.ZFS_VERSION }}, kernel ${{ env.KERNEL_VERSION }}-${{ env.KERNEL_RELEASE }}"
-          tag_name: "zfs-${{ env.ZFS_VERSION }}_kernel-${{ env.KERNEL_VERSION }}-${{ env.KERNEL_RELEASE }}.fc${{ env.FEDORA_RELEASE }}.x86_64"
+          name: "Fedora ${{ env.FEDORA_RELEASE }}, ZFS ${{ env.ZFS_VERSION }}, kernel ${{ env.KERNEL_VERSION }}-${{ env.KERNEL_RELEASE }} (${{ env.ARCH }})"
+          tag_name: "zfs-${{ env.ZFS_VERSION }}_kernel-${{ env.KERNEL_VERSION }}-${{ env.KERNEL_RELEASE }}.fc${{ env.FEDORA_RELEASE }}.${{ env.ARCH }}"
           files: |
             zfs-${{ env.ZFS_VERSION }}/kmod-zfs-*.rpm
             zfs-${{ env.ZFS_VERSION }}/zfs-kmod-*.rpm
       - name: Release akmod
-        if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && needs.check_version.outputs.akmod_exists != 'true'
+        if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && matrix.arch == 'x86_64' && needs.check_version.outputs.akmod_exists != 'true'
         uses: softprops/action-gh-release@v3
         with:
           name: "Fedora ${{ env.FEDORA_RELEASE }}, ZFS ${{ env.ZFS_VERSION }}, akmod"

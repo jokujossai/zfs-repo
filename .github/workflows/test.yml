@@ -27,6 +27,10 @@ on:
         description: ZFS Test Suite runfile ('' to skip ZTS)
         type: string
         default: sanity
+      arch:
+        description: 'Target architecture (x86_64 or aarch64)'
+        type: string
+        default: x86_64
   workflow_dispatch:
     inputs:
       zfs_version:
@@ -58,6 +62,11 @@ on:
         description: "ZFS Test Suite runfile ('' to skip ZTS)"
         type: string
         default: sanity
+      arch:
+        description: 'Target architecture'
+        type: choice
+        options: [x86_64, aarch64]
+        default: x86_64
 
 permissions:
   contents: read
@@ -65,8 +74,8 @@ permissions:
 
 jobs:
   test:
-    name: Test ${{ matrix.variant }}
-    runs-on: ubuntu-latest
+    name: Test ${{ matrix.variant }} (${{ inputs.arch }})
+    runs-on: ${{ inputs.arch == 'aarch64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
     timeout-minutes: 120
     container:
       image: registry.fedoraproject.org/fedora-toolbox:${{ inputs.fedora_release }}
@@ -75,32 +84,37 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        variant: [kmod, akmod]
+        # The akmod release is published from the x86_64 build only.
+        variant: ${{ fromJSON(inputs.arch == 'aarch64' && '["kmod"]' || '["kmod", "akmod"]') }}
 
     env:
       KERNEL_VERSION: ${{ inputs.kernel_version }}
       KERNEL_RELEASE: ${{ inputs.kernel_release }}
       FEDORA_RELEASE: ${{ inputs.fedora_release }}
       ZFS_VERSION: ${{ inputs.zfs_version }}
-      KVER: ${{ inputs.kernel_version }}-${{ inputs.kernel_release }}.fc${{ inputs.fedora_release }}.x86_64
+      ARCH: ${{ inputs.arch }}
+      KVER: ${{ inputs.kernel_version }}-${{ inputs.kernel_release }}.fc${{ inputs.fedora_release }}.${{ inputs.arch }}
+      QEMU_PKG: ${{ inputs.arch == 'aarch64' && 'qemu-system-aarch64-core' || 'qemu-system-x86-core' }}
+      # No nested KVM on arm64 runners: the VM falls back to TCG and needs more time.
+      SMOKE_TIMEOUT: ${{ inputs.arch == 'aarch64' && '1200' || '300' }}
 
     steps:
       - name: Install dependencies
         run: |
           if [ -w /dev/kvm ]; then echo "KVM available"; else echo "::warning::no usable /dev/kvm, qemu falls back to TCG"; fi
           dnf install -y -q --setopt=install_weak_deps=False --skip-broken \
-            https://kojipkgs.fedoraproject.org//packages/kernel/$KERNEL_VERSION/$KERNEL_RELEASE.fc$FEDORA_RELEASE/x86_64/kernel-$KERNEL_VERSION-$KERNEL_RELEASE.fc$FEDORA_RELEASE.x86_64.rpm \
-            https://kojipkgs.fedoraproject.org//packages/kernel/$KERNEL_VERSION/$KERNEL_RELEASE.fc$FEDORA_RELEASE/x86_64/kernel-core-$KERNEL_VERSION-$KERNEL_RELEASE.fc$FEDORA_RELEASE.x86_64.rpm \
-            https://kojipkgs.fedoraproject.org//packages/kernel/$KERNEL_VERSION/$KERNEL_RELEASE.fc$FEDORA_RELEASE/x86_64/kernel-devel-$KERNEL_VERSION-$KERNEL_RELEASE.fc$FEDORA_RELEASE.x86_64.rpm \
-            https://kojipkgs.fedoraproject.org//packages/kernel/$KERNEL_VERSION/$KERNEL_RELEASE.fc$FEDORA_RELEASE/x86_64/kernel-modules-$KERNEL_VERSION-$KERNEL_RELEASE.fc$FEDORA_RELEASE.x86_64.rpm \
-            https://kojipkgs.fedoraproject.org//packages/kernel/$KERNEL_VERSION/$KERNEL_RELEASE.fc$FEDORA_RELEASE/x86_64/kernel-modules-core-$KERNEL_VERSION-$KERNEL_RELEASE.fc$FEDORA_RELEASE.x86_64.rpm
+            https://kojipkgs.fedoraproject.org//packages/kernel/$KERNEL_VERSION/$KERNEL_RELEASE.fc$FEDORA_RELEASE/$ARCH/kernel-$KERNEL_VERSION-$KERNEL_RELEASE.fc$FEDORA_RELEASE.$ARCH.rpm \
+            https://kojipkgs.fedoraproject.org//packages/kernel/$KERNEL_VERSION/$KERNEL_RELEASE.fc$FEDORA_RELEASE/$ARCH/kernel-core-$KERNEL_VERSION-$KERNEL_RELEASE.fc$FEDORA_RELEASE.$ARCH.rpm \
+            https://kojipkgs.fedoraproject.org//packages/kernel/$KERNEL_VERSION/$KERNEL_RELEASE.fc$FEDORA_RELEASE/$ARCH/kernel-devel-$KERNEL_VERSION-$KERNEL_RELEASE.fc$FEDORA_RELEASE.$ARCH.rpm \
+            https://kojipkgs.fedoraproject.org//packages/kernel/$KERNEL_VERSION/$KERNEL_RELEASE.fc$FEDORA_RELEASE/$ARCH/kernel-modules-$KERNEL_VERSION-$KERNEL_RELEASE.fc$FEDORA_RELEASE.$ARCH.rpm \
+            https://kojipkgs.fedoraproject.org//packages/kernel/$KERNEL_VERSION/$KERNEL_RELEASE.fc$FEDORA_RELEASE/$ARCH/kernel-modules-core-$KERNEL_VERSION-$KERNEL_RELEASE.fc$FEDORA_RELEASE.$ARCH.rpm
           rpm -qa | grep -q kernel-$KVER
           # userspace + ZTS build deps
           dnf install -y -q --setopt=install_weak_deps=False gcc make autoconf automake libtool libtirpc-devel libblkid-devel libuuid-devel libudev-devel openssl-devel zlib-devel libaio-devel libattr-devel elfutils-libelf-devel python3 python3-devel python3-setuptools python3-cffi libffi-devel ncompress libcurl-devel python3-packaging
           # ZTS runtime deps (from zfs-test Requires) + VM
           dnf install -y -q --setopt=install_weak_deps=False parted lsscsi mdadm bc ksh fio acl sudo sysstat libaio \
             jq util-linux-script xxhash attr e2fsprogs cryptsetup nfs-utils xfsprogs pamtester \
-            virtme-ng qemu-system-x86-core virtiofsd busybox gh
+            virtme-ng $QEMU_PKG virtiofsd busybox gh
       - name: Get tests
         uses: actions/checkout@v7
         with:
@@ -111,7 +125,7 @@ jobs:
         if: inputs.source == 'artifact'
         uses: actions/download-artifact@v8
         with:
-          name: zfs-${{ env.ZFS_VERSION }}_kernel-${{ env.KERNEL_VERSION }}-${{ env.KERNEL_RELEASE }}.fc${{ env.FEDORA_RELEASE }}.x86_64
+          name: zfs-${{ env.ZFS_VERSION }}_kernel-${{ env.KERNEL_VERSION }}-${{ env.KERNEL_RELEASE }}.fc${{ env.FEDORA_RELEASE }}.${{ env.ARCH }}
           path: rpms
           run-id: ${{ inputs.run_id || github.run_id }}
           github-token: ${{ github.token }}
@@ -130,7 +144,7 @@ jobs:
         if: matrix.variant == 'kmod'
         run: |
           ls rpms
-          dnf install -y -q --setopt=install_weak_deps=False rpms/kmod-zfs-$KVER-*.x86_64.rpm
+          dnf install -y -q --setopt=install_weak_deps=False rpms/kmod-zfs-$KVER-*.$ARCH.rpm
           rpm -ql kmod-zfs-$KVER | grep '\.ko'
       - name: Install akmod and build module
         if: matrix.variant == 'akmod'
@@ -154,11 +168,11 @@ jobs:
           ldconfig
           zfs version || true
       - name: Smoke test
-        timeout-minutes: 10
+        timeout-minutes: 25
         run: |
           set -o pipefail
           # Distro kernels may hang at ACPI init on qemu microvm; use a regular machine.
-          timeout 300 vng --verbose --disable-microvm --memory 2G -r /lib/modules/$KVER/vmlinuz \
+          timeout "$SMOKE_TIMEOUT" vng --verbose --disable-microvm --memory 2G -r /lib/modules/$KVER/vmlinuz \
             -- "./tests/smoke.sh $ZFS_VERSION" 2>&1 | tee smoke.log
           grep -q "^SMOKE_OK" smoke.log
       - name: ZFS Test Suite (${{ inputs.zts_runfile }})
