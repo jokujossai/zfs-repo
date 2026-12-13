@@ -16,7 +16,6 @@ on:
         required: true
         type: string
       arch:
-        description: 'Target architecture (x86_64 or aarch64)'
         type: string
         default: x86_64
   workflow_dispatch:
@@ -38,7 +37,6 @@ on:
         required: true
         type: string
       arch:
-        description: 'Target architecture'
         type: choice
         options: [x86_64, aarch64]
         default: x86_64
@@ -48,8 +46,7 @@ permissions:
 
 jobs:
   build:
-    name: Build RPM (${{ inputs.arch }})
-    # aarch64 is built natively on GitHub's arm64 runners.
+    name: Build RPM
     runs-on: ${{ inputs.arch == 'aarch64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
     container: registry.fedoraproject.org/fedora-toolbox:${{ inputs.fedora_release }}
 

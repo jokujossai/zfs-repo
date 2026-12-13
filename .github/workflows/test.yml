@@ -28,7 +28,6 @@ on:
         type: string
         default: sanity
       arch:
-        description: 'Target architecture (x86_64 or aarch64)'
         type: string
         default: x86_64
   workflow_dispatch:
@@ -63,7 +62,6 @@ on:
         type: string
         default: sanity
       arch:
-        description: 'Target architecture'
         type: choice
         options: [x86_64, aarch64]
         default: x86_64
@@ -74,12 +72,9 @@ permissions:
 
 jobs:
   test:
-    name: Test ${{ matrix.variant }} (${{ inputs.arch }})
-    # aarch64 runs natively on GitHub's arm64 runners.
+    name: Test ${{ matrix.variant }}
     runs-on: ${{ inputs.arch == 'aarch64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
-    # arm64 runners have no /dev/kvm, so the aarch64 VM runs under TCG
-    # (emulated cortex-a57) and needs far more time; 360 is the hosted maximum.
-    timeout-minutes: ${{ inputs.arch == 'aarch64' && 355 || 120 }}
+    timeout-minutes: 120
     container:
       image: registry.fedoraproject.org/fedora-toolbox:${{ inputs.fedora_release }}
       # Exposes /dev/kvm (if present) and lets virtiofsd set up namespaces.
@@ -96,21 +91,11 @@ jobs:
       ZFS_VERSION: ${{ inputs.zfs_version }}
       ARCH: ${{ inputs.arch }}
       KVER: ${{ inputs.kernel_version }}-${{ inputs.kernel_release }}.fc${{ inputs.fedora_release }}.${{ inputs.arch }}
-      QEMU_PKG: ${{ inputs.arch == 'aarch64' && 'qemu-system-aarch64-core' || 'qemu-system-x86-core' }}
-      SMOKE_TIMEOUT: ${{ inputs.arch == 'aarch64' && '1200' || '300' }}
-      # Multiplier for the per-test timeouts in the ZTS runfile (TCG is slow).
-      ZTS_TIMEOUT_SCALE: ${{ inputs.arch == 'aarch64' && '5' || '1' }}
 
     steps:
       - name: Install dependencies
         run: |
-          if [ -w /dev/kvm ]; then
-            echo "KVM available"
-          elif [ "$ARCH" = aarch64 ]; then
-            echo "No KVM on arm64 runners, qemu uses TCG"
-          else
-            echo "::warning::no usable /dev/kvm, qemu falls back to TCG"
-          fi
+          if [ -w /dev/kvm ]; then echo "KVM available"; else echo "::warning::no usable /dev/kvm, qemu falls back to TCG"; fi
           dnf install -y -q --setopt=install_weak_deps=False --skip-broken \
             https://kojipkgs.fedoraproject.org//packages/kernel/$KERNEL_VERSION/$KERNEL_RELEASE.fc$FEDORA_RELEASE/$ARCH/kernel-$KERNEL_VERSION-$KERNEL_RELEASE.fc$FEDORA_RELEASE.$ARCH.rpm \
             https://kojipkgs.fedoraproject.org//packages/kernel/$KERNEL_VERSION/$KERNEL_RELEASE.fc$FEDORA_RELEASE/$ARCH/kernel-core-$KERNEL_VERSION-$KERNEL_RELEASE.fc$FEDORA_RELEASE.$ARCH.rpm \
@@ -123,7 +108,7 @@ jobs:
           # ZTS runtime deps (from zfs-test Requires) + VM
           dnf install -y -q --setopt=install_weak_deps=False parted lsscsi mdadm bc ksh fio acl sudo sysstat libaio \
             jq util-linux-script xxhash attr e2fsprogs cryptsetup nfs-utils xfsprogs pamtester \
-            virtme-ng $QEMU_PKG virtiofsd busybox gh
+            virtme-ng qemu-system-${{ inputs.arch == 'aarch64' && 'aarch64' || 'x86' }}-core virtiofsd busybox gh
       - name: Get tests
         uses: actions/checkout@v7
         with:
@@ -148,8 +133,7 @@ jobs:
           else
             tag="zfs-${ZFS_VERSION}_fc${FEDORA_RELEASE}_akmod"
           fi
-          # The akmod release holds the RPMs of every architecture.
-          gh release download "$tag" -R "$GITHUB_REPOSITORY" -D rpms -p "*.$ARCH.rpm" -p '*.noarch.rpm'
+          gh release download "$tag" -R "$GITHUB_REPOSITORY" -D rpms
       - name: Install kmod
         if: matrix.variant == 'kmod'
         run: |
@@ -161,7 +145,7 @@ jobs:
         run: |
           shopt -s nullglob
           ls rpms
-          pkgs=(rpms/akmod-zfs-*.$ARCH.rpm rpms/kmod-zfs-$ZFS_VERSION-*.$ARCH.rpm rpms/zfs-kmod-common-*.noarch.rpm)
+          pkgs=(rpms/akmod-zfs-*.$ARCH.rpm rpms/kmod-zfs-$ZFS_VERSION-*.$ARCH.rpm rpms/zfs-kmod-common-*.rpm)
           dnf install -y -q --setopt=install_weak_deps=False "${pkgs[@]}"
           akmods --force --kernels "$KVER" || { cat /var/cache/akmods/zfs/*.log; exit 1; }
           rpm -q kmod-zfs-$KVER
@@ -178,16 +162,16 @@ jobs:
           ldconfig
           zfs version || true
       - name: Smoke test
-        timeout-minutes: 25
+        timeout-minutes: 10
         run: |
           set -o pipefail
           # Distro kernels may hang at ACPI init on qemu microvm; use a regular machine.
-          timeout "$SMOKE_TIMEOUT" vng --verbose --disable-microvm --memory 2G -r /lib/modules/$KVER/vmlinuz \
+          timeout 300 vng --verbose --disable-microvm --memory 2G -r /lib/modules/$KVER/vmlinuz \
             -- "./tests/smoke.sh $ZFS_VERSION" 2>&1 | tee smoke.log
           grep -q "^SMOKE_OK" smoke.log
       - name: ZFS Test Suite (${{ inputs.zts_runfile }})
         if: inputs.zts_runfile != ''
-        timeout-minutes: ${{ inputs.arch == 'aarch64' && 300 || 90 }}
+        timeout-minutes: 90
         run: |
           set -o pipefail
           useradd -m zts
@@ -201,7 +185,7 @@ jobs:
           # --rw: ZTS mounts test pools under / (e.g. /testpool); the container is throwaway.
           vng --verbose --disable-microvm --rw --memory 8G -r /lib/modules/$KVER/vmlinuz \
             --rwdir "$PWD/zts-results" "${disks[@]}" \
-            -- "./tests/zts.sh ${{ inputs.zts_runfile }} $PWD/zts-results $ZTS_TIMEOUT_SCALE" 2>&1 | tee zts.log
+            -- "./tests/zts.sh ${{ inputs.zts_runfile }} $PWD/zts-results" 2>&1 | tee zts.log
           grep -q "^ZTS_EXIT=0" zts.log
       - name: Upload ZTS results
         if: always() && inputs.zts_runfile != ''
