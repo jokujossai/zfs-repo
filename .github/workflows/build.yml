@@ -100,6 +100,9 @@ jobs:
             && make rpm-akmod rpm-kmod
           # On ZFS >= 2.4.5 both targets produce zfs-kmod-*.src.rpm from the same
           # spec; building rpm-kmod last keeps the kmod SRPM.
+      - name: Show kernel test build log
+        if: failure()
+        run: sed -n '/checking for kernel config option compatibility/,/checking whether CONFIG_MODULES/p' zfs-$ZFS_VERSION/config.log
       - name: Upload build artifact
         uses: actions/upload-artifact@v7
         with:
