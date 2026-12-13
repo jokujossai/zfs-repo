@@ -144,6 +144,10 @@ jobs:
       kernel_version: ${{ needs.check_version.outputs.kernel_version }}
       kernel_release: ${{ needs.check_version.outputs.kernel_release }}
       source: artifact
+      # GitHub-hosted arm64 runners have no /dev/kvm (no nested virtualization),
+      # so the test VM runs under QEMU TCG emulation and ZTS does not fit the
+      # timeout. Run only the smoke test on aarch64.
+      zts_runfile: ${{ matrix.arch != 'aarch64' && 'sanity' || '' }}
 
   release:
     needs: [check_version, test]
