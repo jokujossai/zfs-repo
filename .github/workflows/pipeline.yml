@@ -1,0 +1,114 @@
+name: Build, test and release
+
+# One architecture end to end, so a slow or failing architecture does not
+# hold back the releases of the others.
+
+on:
+  workflow_call:
+    inputs:
+      arch:
+        description: 'Target architecture (x86_64 or aarch64)'
+        required: true
+        type: string
+      zfs_version:
+        required: true
+        type: string
+      fedora_release:
+        required: true
+        type: string
+      kernel_version:
+        required: true
+        type: string
+      kernel_release:
+        required: true
+        type: string
+      release_kmod:
+        description: 'Publish the kmod release (default branch only)'
+        type: boolean
+        default: false
+      release_akmod:
+        description: "Add this architecture's RPMs to the akmod release (default branch only)"
+        type: boolean
+        default: false
+    secrets:
+      GPG_PRIVATE_KEY:
+        required: false
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  build:
+    uses: ./.github/workflows/build.yml
+    with:
+      arch: ${{ inputs.arch }}
+      zfs_version: ${{ inputs.zfs_version }}
+      fedora_release: ${{ inputs.fedora_release }}
+      kernel_version: ${{ inputs.kernel_version }}
+      kernel_release: ${{ inputs.kernel_release }}
+
+  test:
+    needs: build
+    uses: ./.github/workflows/test.yml
+    with:
+      arch: ${{ inputs.arch }}
+      zfs_version: ${{ inputs.zfs_version }}
+      fedora_release: ${{ inputs.fedora_release }}
+      kernel_version: ${{ inputs.kernel_version }}
+      kernel_release: ${{ inputs.kernel_release }}
+      source: artifact
+
+  release:
+    needs: test
+    name: Release (${{ inputs.arch }})
+    # Releases are only made from the default branch.
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && (inputs.release_kmod || inputs.release_akmod)
+    runs-on: ubuntu-latest
+    container: registry.fedoraproject.org/fedora-toolbox:${{ inputs.fedora_release }}
+    # Every architecture adds its RPMs to the same akmod release.
+    concurrency:
+      group: release-zfs-${{ inputs.zfs_version }}-fc${{ inputs.fedora_release }}
+      cancel-in-progress: false
+
+    env:
+      KERNEL_VERSION: ${{ inputs.kernel_version }}
+      KERNEL_RELEASE: ${{ inputs.kernel_release }}
+      FEDORA_RELEASE: ${{ inputs.fedora_release }}
+      ZFS_VERSION: ${{ inputs.zfs_version }}
+      ARCH: ${{ inputs.arch }}
+
+    steps:
+      - name: Download build artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: zfs-${{ env.ZFS_VERSION }}_kernel-${{ env.KERNEL_VERSION }}-${{ env.KERNEL_RELEASE }}.fc${{ env.FEDORA_RELEASE }}.${{ env.ARCH }}
+          path: zfs-${{ env.ZFS_VERSION }}
+      - name: Sign RPM
+        run: |
+          dnf install -y -q --setopt=install_weak_deps=False rpm-sign
+          echo "${{ secrets.GPG_PRIVATE_KEY }}" | gpg --import
+          rpmsign --define "_gpg_name zfs-repo" --addsign zfs-$ZFS_VERSION/*.rpm
+      - name: Release kmod
+        if: inputs.release_kmod
+        uses: softprops/action-gh-release@v3
+        with:
+          name: "Fedora ${{ env.FEDORA_RELEASE }}, ZFS ${{ env.ZFS_VERSION }}, kernel ${{ env.KERNEL_VERSION }}-${{ env.KERNEL_RELEASE }} (${{ env.ARCH }})"
+          tag_name: "zfs-${{ env.ZFS_VERSION }}_kernel-${{ env.KERNEL_VERSION }}-${{ env.KERNEL_RELEASE }}.fc${{ env.FEDORA_RELEASE }}.${{ env.ARCH }}"
+          files: |
+            zfs-${{ env.ZFS_VERSION }}/kmod-zfs-*.rpm
+            zfs-${{ env.ZFS_VERSION }}/zfs-kmod-*.rpm
+      - name: Release akmod
+        if: inputs.release_akmod
+        uses: softprops/action-gh-release@v3
+        with:
+          name: "Fedora ${{ env.FEDORA_RELEASE }}, ZFS ${{ env.ZFS_VERSION }}, akmod"
+          tag_name: "zfs-${{ env.ZFS_VERSION }}_fc${{ env.FEDORA_RELEASE }}_akmod"
+          # Shared by all architectures: keep the noarch/src RPMs that another
+          # architecture already uploaded instead of replacing them.
+          overwrite_files: false
+          files: |
+            zfs-${{ env.ZFS_VERSION }}/akmod-zfs-*.rpm
+            zfs-${{ env.ZFS_VERSION }}/kmod-zfs-${{ env.ZFS_VERSION }}*.rpm
+            zfs-${{ env.ZFS_VERSION }}/zfs-akmod-*.rpm
+            zfs-${{ env.ZFS_VERSION }}/zfs-kmod-common-*.rpm

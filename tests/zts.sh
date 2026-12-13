@@ -2,11 +2,36 @@
 # Run the ZFS Test Suite inside a throwaway VM (virtme-ng), as root.
 # zfs-tests.sh refuses to run as root, so it runs as the 'zts' user with
 # passwordless sudo (user created in the container, sudo rule set up here).
-# Usage: zts.sh <runfile, e.g. sanity> [results dir]
+# Usage: zts.sh <runfile(s), e.g. sanity> [results dir] [timeout scale]
+# The timeout scale multiplies the per-test timeouts of the runfile(s), for
+# VMs that run under emulation (TCG) and are several times slower.
 set -uxo pipefail
 
 runfile="$1"
 results="${2:-}"
+timeout_scale="${3:-1}"
+
+if [ "$timeout_scale" != 1 ]; then
+  [[ "$timeout_scale" =~ ^[1-9][0-9]*$ ]] || { echo "invalid timeout scale: $timeout_scale"; exit 1; }
+  # Readable by the zts user.
+  install -d -m 755 /tmp/zts-runfiles
+  scaled=()
+  IFS=, read -ra names <<< "$runfile"
+  for name in "${names[@]}"; do
+    name="${name%.run}"
+    src="/usr/share/zfs/runfiles/$name.run"
+    [ -f "$src" ] || src="$name.run"
+    [ -f "$src" ] || { echo "runfile not found: $name"; exit 1; }
+    dst="/tmp/zts-runfiles/$(basename "$name").run"
+    # 'timeout = N' -> 'timeout = N*scale' (0 means no timeout and stays 0).
+    awk -v s="$timeout_scale" '
+      /^timeout[ \t]*=[ \t]*[0-9]+[ \t]*$/ { split($0, kv, "="); printf "timeout = %d\n", kv[2] * s; next }
+      { print }' "$src" > "$dst" || exit 1
+    grep '^timeout' "$dst"
+    scaled+=("$dst")
+  done
+  runfile="$(IFS=,; echo "${scaled[*]}")"
+fi
 
 modprobe zfs || exit 1
 # ZTS layers loop devices on sparse files; loop is a module on Fedora kernels.
