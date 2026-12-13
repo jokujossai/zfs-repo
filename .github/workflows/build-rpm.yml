@@ -45,6 +45,7 @@ jobs:
       kmod_exists: ${{ steps.check-kmod-release.outcome == 'success' }}
       kmod_aarch64_exists: ${{ steps.check-kmod-aarch64-release.outcome == 'success' }}
       akmod_exists: ${{ steps.check-akmod-release.outcome == 'success' }}
+      akmod_aarch64_exists: ${{ steps.check-akmod-aarch64-release.outcome == 'success' }}
 
     steps:
       - name: Fetch Fedora CoreOS release
@@ -104,13 +105,21 @@ jobs:
         env:
           FEDORA_RELEASE: ${{ (github.event_name != 'workflow_dispatch' || inputs.fedoraRelease == 'latest') && steps.coreos-release.outputs.fedora_release || inputs.fedoraRelease }}
           ZFS_VERSION: ${{ (github.event_name != 'workflow_dispatch' || inputs.zfsVersion == 'latest') && steps.zfs-release.outputs.zfs_version || inputs.zfsVersion }}
-        run: curl -sf "https://api.github.com/repos/${{ github.repository }}/releases/tags/zfs-${ZFS_VERSION}_fc${FEDORA_RELEASE}_akmod"
+        run: curl -sf "https://api.github.com/repos/${{ github.repository }}/releases/tags/zfs-${ZFS_VERSION}_fc${FEDORA_RELEASE}_akmod.x86_64"
+        continue-on-error: true
+      - name: Check if aarch64 akmod release exists
+        id: check-akmod-aarch64-release
+        if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        env:
+          FEDORA_RELEASE: ${{ (github.event_name != 'workflow_dispatch' || inputs.fedoraRelease == 'latest') && steps.coreos-release.outputs.fedora_release || inputs.fedoraRelease }}
+          ZFS_VERSION: ${{ (github.event_name != 'workflow_dispatch' || inputs.zfsVersion == 'latest') && steps.zfs-release.outputs.zfs_version || inputs.zfsVersion }}
+        run: curl -sf "https://api.github.com/repos/${{ github.repository }}/releases/tags/zfs-${ZFS_VERSION}_fc${FEDORA_RELEASE}_akmod.aarch64"
         continue-on-error: true
 
   build:
     needs: check_version
     # Skip when all releases already exist.
-    if: needs.check_version.outputs.kmod_exists != 'true' || needs.check_version.outputs.kmod_aarch64_exists != 'true' || needs.check_version.outputs.akmod_exists != 'true'
+    if: needs.check_version.outputs.kmod_exists != 'true' || needs.check_version.outputs.kmod_aarch64_exists != 'true' || needs.check_version.outputs.akmod_exists != 'true' || needs.check_version.outputs.akmod_aarch64_exists != 'true'
     strategy:
       matrix:
         arch: [x86_64, aarch64]
@@ -175,11 +184,11 @@ jobs:
             zfs-${{ env.ZFS_VERSION }}/kmod-zfs-*.rpm
             zfs-${{ env.ZFS_VERSION }}/zfs-kmod-*.rpm
       - name: Release akmod
-        if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && needs.check_version.outputs.akmod_exists != 'true'
+        if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && ((matrix.arch == 'x86_64' && needs.check_version.outputs.akmod_exists != 'true') || (matrix.arch == 'aarch64' && needs.check_version.outputs.akmod_aarch64_exists != 'true'))
         uses: softprops/action-gh-release@v3
         with:
           name: "Fedora ${{ env.FEDORA_RELEASE }}, ZFS ${{ env.ZFS_VERSION }}, akmod"
-          tag_name: "zfs-${{ env.ZFS_VERSION }}_fc${{ env.FEDORA_RELEASE }}_akmod"
+          tag_name: "zfs-${{ env.ZFS_VERSION }}_fc${{ env.FEDORA_RELEASE }}_akmod.${{ env.ARCH }}"
           files: |
             zfs-${{ env.ZFS_VERSION }}/akmod-zfs-*.rpm
             zfs-${{ env.ZFS_VERSION }}/kmod-zfs-${{ env.ZFS_VERSION }}*.rpm

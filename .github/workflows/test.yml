@@ -131,7 +131,7 @@ jobs:
           if [ "${{ matrix.variant }}" = kmod ]; then
             tag="zfs-${ZFS_VERSION}_kernel-${KVER}"
           else
-            tag="zfs-${ZFS_VERSION}_fc${FEDORA_RELEASE}_akmod"
+            tag="zfs-${ZFS_VERSION}_fc${FEDORA_RELEASE}_akmod.${ARCH}"
           fi
           gh release download "$tag" -R "$GITHUB_REPOSITORY" -D rpms
       - name: Install kmod
