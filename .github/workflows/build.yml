@@ -102,7 +102,7 @@ jobs:
           # spec; building rpm-kmod last keeps the kmod SRPM.
       - name: Show kernel test build log
         if: failure()
-        run: sed -n '/checking for kernel config option compatibility/,/checking whether CONFIG_MODULES/p' zfs-$ZFS_VERSION/config.log
+        run: head -n 100 zfs-$ZFS_VERSION/build/build.log
       - name: Upload build artifact
         uses: actions/upload-artifact@v7
         with:
