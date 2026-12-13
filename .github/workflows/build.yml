@@ -47,7 +47,7 @@ permissions:
 jobs:
   build:
     name: Build RPM
-    runs-on: ${{ inputs.arch == 'aarch64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
+    runs-on: ${{ inputs.arch == 'aarch64' && 'ubuntu-26.04-arm' || 'ubuntu-26.04' }}
     container: registry.fedoraproject.org/fedora-toolbox:${{ inputs.fedora_release }}
 
     env:

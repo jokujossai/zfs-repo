@@ -34,7 +34,7 @@ permissions:
 jobs:
   check_version:
     name: Check latest version
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
 
     outputs:
       coreos_release: ${{ steps.coreos-release.outputs.coreos_release }}
@@ -153,7 +153,7 @@ jobs:
     strategy:
       matrix:
         arch: [x86_64, aarch64]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     container: registry.fedoraproject.org/fedora-toolbox:${{ needs.check_version.outputs.fedora_release }}
 
     env:

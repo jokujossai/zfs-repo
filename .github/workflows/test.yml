@@ -73,7 +73,7 @@ permissions:
 jobs:
   test:
     name: Test ${{ matrix.variant }}
-    runs-on: ${{ inputs.arch == 'aarch64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
+    runs-on: ${{ inputs.arch == 'aarch64' && 'ubuntu-26.04-arm' || 'ubuntu-26.04' }}
     timeout-minutes: 120
     container:
       image: registry.fedoraproject.org/fedora-toolbox:${{ inputs.fedora_release }}
