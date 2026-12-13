@@ -27,6 +27,9 @@ on:
         description: ZFS Test Suite runfile ('' to skip ZTS)
         type: string
         default: sanity
+      arch:
+        type: string
+        default: x86_64
   workflow_dispatch:
     inputs:
       zfs_version:
@@ -58,6 +61,10 @@ on:
         description: "ZFS Test Suite runfile ('' to skip ZTS)"
         type: string
         default: sanity
+      arch:
+        type: choice
+        options: [x86_64, aarch64]
+        default: x86_64
 
 permissions:
   contents: read
@@ -66,7 +73,7 @@ permissions:
 jobs:
   test:
     name: Test ${{ matrix.variant }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ inputs.arch == 'aarch64' && 'ubuntu-26.04-arm' || 'ubuntu-26.04' }}
     timeout-minutes: 120
     container:
       image: registry.fedoraproject.org/fedora-toolbox:${{ inputs.fedora_release }}
@@ -82,25 +89,26 @@ jobs:
       KERNEL_RELEASE: ${{ inputs.kernel_release }}
       FEDORA_RELEASE: ${{ inputs.fedora_release }}
       ZFS_VERSION: ${{ inputs.zfs_version }}
-      KVER: ${{ inputs.kernel_version }}-${{ inputs.kernel_release }}.fc${{ inputs.fedora_release }}.x86_64
+      BASEARCH: ${{ inputs.arch }}
+      KVER: ${{ inputs.kernel_version }}-${{ inputs.kernel_release }}.fc${{ inputs.fedora_release }}.${{ inputs.arch }}
 
     steps:
       - name: Install dependencies
         run: |
           if [ -w /dev/kvm ]; then echo "KVM available"; else echo "::warning::no usable /dev/kvm, qemu falls back to TCG"; fi
           dnf install -y -q --setopt=install_weak_deps=False --skip-broken \
-            https://kojipkgs.fedoraproject.org//packages/kernel/$KERNEL_VERSION/$KERNEL_RELEASE.fc$FEDORA_RELEASE/x86_64/kernel-$KERNEL_VERSION-$KERNEL_RELEASE.fc$FEDORA_RELEASE.x86_64.rpm \
-            https://kojipkgs.fedoraproject.org//packages/kernel/$KERNEL_VERSION/$KERNEL_RELEASE.fc$FEDORA_RELEASE/x86_64/kernel-core-$KERNEL_VERSION-$KERNEL_RELEASE.fc$FEDORA_RELEASE.x86_64.rpm \
-            https://kojipkgs.fedoraproject.org//packages/kernel/$KERNEL_VERSION/$KERNEL_RELEASE.fc$FEDORA_RELEASE/x86_64/kernel-devel-$KERNEL_VERSION-$KERNEL_RELEASE.fc$FEDORA_RELEASE.x86_64.rpm \
-            https://kojipkgs.fedoraproject.org//packages/kernel/$KERNEL_VERSION/$KERNEL_RELEASE.fc$FEDORA_RELEASE/x86_64/kernel-modules-$KERNEL_VERSION-$KERNEL_RELEASE.fc$FEDORA_RELEASE.x86_64.rpm \
-            https://kojipkgs.fedoraproject.org//packages/kernel/$KERNEL_VERSION/$KERNEL_RELEASE.fc$FEDORA_RELEASE/x86_64/kernel-modules-core-$KERNEL_VERSION-$KERNEL_RELEASE.fc$FEDORA_RELEASE.x86_64.rpm
+            https://kojipkgs.fedoraproject.org//packages/kernel/$KERNEL_VERSION/$KERNEL_RELEASE.fc$FEDORA_RELEASE/$BASEARCH/kernel-$KERNEL_VERSION-$KERNEL_RELEASE.fc$FEDORA_RELEASE.$BASEARCH.rpm \
+            https://kojipkgs.fedoraproject.org//packages/kernel/$KERNEL_VERSION/$KERNEL_RELEASE.fc$FEDORA_RELEASE/$BASEARCH/kernel-core-$KERNEL_VERSION-$KERNEL_RELEASE.fc$FEDORA_RELEASE.$BASEARCH.rpm \
+            https://kojipkgs.fedoraproject.org//packages/kernel/$KERNEL_VERSION/$KERNEL_RELEASE.fc$FEDORA_RELEASE/$BASEARCH/kernel-devel-$KERNEL_VERSION-$KERNEL_RELEASE.fc$FEDORA_RELEASE.$BASEARCH.rpm \
+            https://kojipkgs.fedoraproject.org//packages/kernel/$KERNEL_VERSION/$KERNEL_RELEASE.fc$FEDORA_RELEASE/$BASEARCH/kernel-modules-$KERNEL_VERSION-$KERNEL_RELEASE.fc$FEDORA_RELEASE.$BASEARCH.rpm \
+            https://kojipkgs.fedoraproject.org//packages/kernel/$KERNEL_VERSION/$KERNEL_RELEASE.fc$FEDORA_RELEASE/$BASEARCH/kernel-modules-core-$KERNEL_VERSION-$KERNEL_RELEASE.fc$FEDORA_RELEASE.$BASEARCH.rpm
           rpm -qa | grep -q kernel-$KVER
           # userspace + ZTS build deps
           dnf install -y -q --setopt=install_weak_deps=False gcc make autoconf automake libtool libtirpc-devel libblkid-devel libuuid-devel libudev-devel openssl-devel zlib-devel libaio-devel libattr-devel elfutils-libelf-devel python3 python3-devel python3-setuptools python3-cffi libffi-devel ncompress libcurl-devel python3-packaging
           # ZTS runtime deps (from zfs-test Requires) + VM
           dnf install -y -q --setopt=install_weak_deps=False parted lsscsi mdadm bc ksh fio acl sudo sysstat libaio \
             jq util-linux-script xxhash attr e2fsprogs cryptsetup nfs-utils xfsprogs pamtester \
-            virtme-ng qemu-system-x86-core virtiofsd busybox gh
+            virtme-ng qemu-system-${{ inputs.arch == 'aarch64' && 'aarch64' || 'x86' }}-core virtiofsd busybox gh
       - name: Get tests
         uses: actions/checkout@v7
         with:
@@ -111,7 +119,7 @@ jobs:
         if: inputs.source == 'artifact'
         uses: actions/download-artifact@v8
         with:
-          name: zfs-${{ env.ZFS_VERSION }}_kernel-${{ env.KERNEL_VERSION }}-${{ env.KERNEL_RELEASE }}.fc${{ env.FEDORA_RELEASE }}.x86_64
+          name: zfs-${{ env.ZFS_VERSION }}_kernel-${{ env.KERNEL_VERSION }}-${{ env.KERNEL_RELEASE }}.fc${{ env.FEDORA_RELEASE }}.${{ env.BASEARCH }}
           path: rpms
           run-id: ${{ inputs.run_id || github.run_id }}
           github-token: ${{ github.token }}
@@ -123,21 +131,21 @@ jobs:
           if [ "${{ matrix.variant }}" = kmod ]; then
             tag="zfs-${ZFS_VERSION}_kernel-${KVER}"
           else
-            tag="zfs-${ZFS_VERSION}_fc${FEDORA_RELEASE}_akmod"
+            tag="zfs-${ZFS_VERSION}_fc${FEDORA_RELEASE}_akmod.${BASEARCH}"
           fi
           gh release download "$tag" -R "$GITHUB_REPOSITORY" -D rpms
       - name: Install kmod
         if: matrix.variant == 'kmod'
         run: |
           ls rpms
-          dnf install -y -q --setopt=install_weak_deps=False rpms/kmod-zfs-$KVER-*.x86_64.rpm
+          dnf install -y -q --setopt=install_weak_deps=False rpms/kmod-zfs-$KVER-*.$BASEARCH.rpm
           rpm -ql kmod-zfs-$KVER | grep '\.ko'
       - name: Install akmod and build module
         if: matrix.variant == 'akmod'
         run: |
           shopt -s nullglob
           ls rpms
-          pkgs=(rpms/akmod-zfs-*.rpm rpms/kmod-zfs-$ZFS_VERSION-*.rpm rpms/zfs-kmod-common-*.rpm)
+          pkgs=(rpms/akmod-zfs-*.$BASEARCH.rpm rpms/kmod-zfs-$ZFS_VERSION-*.$BASEARCH.rpm rpms/zfs-kmod-common-*.rpm)
           dnf install -y -q --setopt=install_weak_deps=False "${pkgs[@]}"
           akmods --force --kernels "$KVER" || { cat /var/cache/akmods/zfs/*.log; exit 1; }
           rpm -q kmod-zfs-$KVER
