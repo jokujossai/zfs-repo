@@ -35,6 +35,10 @@ jobs:
   check_version:
     name: Check latest version
     runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+    env:
+      GH_TOKEN: ${{ github.token }}
 
     outputs:
       coreos_release: ${{ steps.coreos-release.outputs.coreos_release }}
@@ -74,7 +78,7 @@ jobs:
         run: |
           #!/bin/bash
           set -e
-          data="$(curl -Lsf https://api.github.com/repos/openzfs/zfs/releases?per_page=100)"
+          data="$(curl -fsSL -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/openzfs/zfs/releases?per_page=100")"
           release_name="$(echo "$data" | jq -r '[.[] | select(.prerelease == false and (.name | test("zfs-")))] | sort_by(.name|sub("zfs-"; "")|split(".")|map(tonumber)) | reverse | .[0].name')"
           echo "zfs_version=$(echo $release_name | cut -d- -f2)" >> $GITHUB_OUTPUT
       - name: Check if kmod release exists
@@ -87,7 +91,9 @@ jobs:
           KERNEL_RELEASE: ${{ (github.event_name != 'workflow_dispatch' || inputs.kernelRelease == 'latest') && steps.kernel-release.outputs.kernel_release || inputs.kernelRelease }}
           FEDORA_RELEASE: ${{ (github.event_name != 'workflow_dispatch' || inputs.fedoraRelease == 'latest') && steps.coreos-release.outputs.fedora_release || inputs.fedoraRelease }}
           ZFS_VERSION: ${{ (github.event_name != 'workflow_dispatch' || inputs.zfsVersion == 'latest') && steps.zfs-release.outputs.zfs_version || inputs.zfsVersion }}
-        run: curl -sf "https://api.github.com/repos/${{ github.repository }}/releases/tags/zfs-${ZFS_VERSION}_kernel-${KERNEL_VERSION}-${KERNEL_RELEASE}.fc${FEDORA_RELEASE}.x86_64"
+        run: >-
+          curl -fsS -H "Authorization: Bearer $GH_TOKEN"
+          "https://api.github.com/repos/${{ github.repository }}/releases/tags/zfs-${ZFS_VERSION}_kernel-${KERNEL_VERSION}-${KERNEL_RELEASE}.fc${FEDORA_RELEASE}.x86_64"
         continue-on-error: true
       - name: Check if aarch64 kmod release exists
         id: check-kmod-aarch64-release
@@ -97,7 +103,9 @@ jobs:
           KERNEL_RELEASE: ${{ (github.event_name != 'workflow_dispatch' || inputs.kernelRelease == 'latest') && steps.kernel-release.outputs.kernel_release || inputs.kernelRelease }}
           FEDORA_RELEASE: ${{ (github.event_name != 'workflow_dispatch' || inputs.fedoraRelease == 'latest') && steps.coreos-release.outputs.fedora_release || inputs.fedoraRelease }}
           ZFS_VERSION: ${{ (github.event_name != 'workflow_dispatch' || inputs.zfsVersion == 'latest') && steps.zfs-release.outputs.zfs_version || inputs.zfsVersion }}
-        run: curl -sf "https://api.github.com/repos/${{ github.repository }}/releases/tags/zfs-${ZFS_VERSION}_kernel-${KERNEL_VERSION}-${KERNEL_RELEASE}.fc${FEDORA_RELEASE}.aarch64"
+        run: >-
+          curl -fsS -H "Authorization: Bearer $GH_TOKEN"
+          "https://api.github.com/repos/${{ github.repository }}/releases/tags/zfs-${ZFS_VERSION}_kernel-${KERNEL_VERSION}-${KERNEL_RELEASE}.fc${FEDORA_RELEASE}.aarch64"
         continue-on-error: true
       - name: Check if akmod release exists
         id: check-akmod-release
@@ -105,7 +113,9 @@ jobs:
         env:
           FEDORA_RELEASE: ${{ (github.event_name != 'workflow_dispatch' || inputs.fedoraRelease == 'latest') && steps.coreos-release.outputs.fedora_release || inputs.fedoraRelease }}
           ZFS_VERSION: ${{ (github.event_name != 'workflow_dispatch' || inputs.zfsVersion == 'latest') && steps.zfs-release.outputs.zfs_version || inputs.zfsVersion }}
-        run: curl -sf "https://api.github.com/repos/${{ github.repository }}/releases/tags/zfs-${ZFS_VERSION}_fc${FEDORA_RELEASE}_akmod.x86_64"
+        run: >-
+          curl -fsS -H "Authorization: Bearer $GH_TOKEN"
+          "https://api.github.com/repos/${{ github.repository }}/releases/tags/zfs-${ZFS_VERSION}_fc${FEDORA_RELEASE}_akmod.x86_64"
         continue-on-error: true
       - name: Check if aarch64 akmod release exists
         id: check-akmod-aarch64-release
@@ -113,7 +123,9 @@ jobs:
         env:
           FEDORA_RELEASE: ${{ (github.event_name != 'workflow_dispatch' || inputs.fedoraRelease == 'latest') && steps.coreos-release.outputs.fedora_release || inputs.fedoraRelease }}
           ZFS_VERSION: ${{ (github.event_name != 'workflow_dispatch' || inputs.zfsVersion == 'latest') && steps.zfs-release.outputs.zfs_version || inputs.zfsVersion }}
-        run: curl -sf "https://api.github.com/repos/${{ github.repository }}/releases/tags/zfs-${ZFS_VERSION}_fc${FEDORA_RELEASE}_akmod.aarch64"
+        run: >-
+          curl -fsS -H "Authorization: Bearer $GH_TOKEN"
+          "https://api.github.com/repos/${{ github.repository }}/releases/tags/zfs-${ZFS_VERSION}_fc${FEDORA_RELEASE}_akmod.aarch64"
         continue-on-error: true
 
   build:
