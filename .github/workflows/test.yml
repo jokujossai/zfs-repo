@@ -151,8 +151,10 @@ jobs:
           rpm -q kmod-zfs-$KVER
           modinfo -k "$KVER" zfs | head -5
       - name: Build userspace and ZTS from source
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          curl -Lfs -O https://github.com/openzfs/zfs/releases/download/zfs-$ZFS_VERSION/zfs-$ZFS_VERSION.tar.gz
+          gh release download "zfs-$ZFS_VERSION" -R openzfs/zfs -p "zfs-$ZFS_VERSION.tar.gz"
           tar -xzf zfs-$ZFS_VERSION.tar.gz
           cd zfs-$ZFS_VERSION
           ./configure -q --with-config=user --enable-pyzfs \
