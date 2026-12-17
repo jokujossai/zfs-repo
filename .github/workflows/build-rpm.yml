@@ -50,6 +50,8 @@ jobs:
       kmod_aarch64_exists: ${{ steps.check-kmod-aarch64-release.outcome == 'success' }}
       akmod_exists: ${{ steps.check-akmod-release.outcome == 'success' }}
       akmod_aarch64_exists: ${{ steps.check-akmod-aarch64-release.outcome == 'success' }}
+      utils_exists: ${{ steps.check-utils-release.outcome == 'success' }}
+      utils_aarch64_exists: ${{ steps.check-utils-aarch64-release.outcome == 'success' }}
 
     steps:
       - name: Fetch Fedora CoreOS release
@@ -127,11 +129,29 @@ jobs:
           curl -fsS -H "Authorization: Bearer $GH_TOKEN"
           "https://api.github.com/repos/${{ github.repository }}/releases/tags/zfs-${ZFS_VERSION}_fc${FEDORA_RELEASE}_akmod.aarch64"
         continue-on-error: true
+      - name: Check if userland release exists
+        id: check-utils-release
+        if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        env:
+          ZFS_VERSION: ${{ (github.event_name != 'workflow_dispatch' || inputs.zfsVersion == 'latest') && steps.zfs-release.outputs.zfs_version || inputs.zfsVersion }}
+        run: >-
+          curl -fsS -H "Authorization: Bearer $GH_TOKEN"
+          "https://api.github.com/repos/${{ github.repository }}/releases/tags/zfs-${ZFS_VERSION}.x86_64"
+        continue-on-error: true
+      - name: Check if aarch64 userland release exists
+        id: check-utils-aarch64-release
+        if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        env:
+          ZFS_VERSION: ${{ (github.event_name != 'workflow_dispatch' || inputs.zfsVersion == 'latest') && steps.zfs-release.outputs.zfs_version || inputs.zfsVersion }}
+        run: >-
+          curl -fsS -H "Authorization: Bearer $GH_TOKEN"
+          "https://api.github.com/repos/${{ github.repository }}/releases/tags/zfs-${ZFS_VERSION}.aarch64"
+        continue-on-error: true
 
   build:
     needs: check_version
     # Skip when all releases already exist.
-    if: needs.check_version.outputs.kmod_exists != 'true' || needs.check_version.outputs.kmod_aarch64_exists != 'true' || needs.check_version.outputs.akmod_exists != 'true' || needs.check_version.outputs.akmod_aarch64_exists != 'true'
+    if: needs.check_version.outputs.kmod_exists != 'true' || needs.check_version.outputs.kmod_aarch64_exists != 'true' || needs.check_version.outputs.akmod_exists != 'true' || needs.check_version.outputs.akmod_aarch64_exists != 'true' || needs.check_version.outputs.utils_exists != 'true' || needs.check_version.outputs.utils_aarch64_exists != 'true'
     strategy:
       matrix:
         arch: [x86_64, aarch64]
@@ -185,11 +205,16 @@ jobs:
         with:
           name: zfs-${{ env.ZFS_VERSION }}_kernel-${{ env.KERNEL_VERSION }}-${{ env.KERNEL_RELEASE }}.fc${{ env.FEDORA_RELEASE }}.${{ env.ARCH }}
           path: zfs-${{ env.ZFS_VERSION }}
+      - name: Download userland build artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: zfs-${{ env.ZFS_VERSION }}.fc${{ env.FEDORA_RELEASE }}.${{ env.ARCH }}
+          path: zfs-${{ env.ZFS_VERSION }}-utils
       - name: Sign RPM
         run: |
           dnf install -y -q --setopt=install_weak_deps=False rpm-sign
           echo "${{ secrets.GPG_PRIVATE_KEY }}" | gpg --import
-          rpmsign --define "_gpg_name zfs-repo" --addsign zfs-$ZFS_VERSION/*.rpm
+          rpmsign --define "_gpg_name zfs-repo" --addsign zfs-$ZFS_VERSION/*.rpm zfs-$ZFS_VERSION-utils/*.rpm
       - name: Release kmod
         if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && ((matrix.arch == 'x86_64' && needs.check_version.outputs.kmod_exists != 'true') || (matrix.arch == 'aarch64' && needs.check_version.outputs.kmod_aarch64_exists != 'true'))
         uses: softprops/action-gh-release@v3
@@ -210,3 +235,10 @@ jobs:
             zfs-${{ env.ZFS_VERSION }}/kmod-zfs-${{ env.ZFS_VERSION }}*.rpm
             zfs-${{ env.ZFS_VERSION }}/zfs-akmod-*.rpm
             zfs-${{ env.ZFS_VERSION }}/zfs-kmod-common-*.rpm
+      - name: Release userland
+        if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && ((matrix.arch == 'x86_64' && needs.check_version.outputs.utils_exists != 'true') || (matrix.arch == 'aarch64' && needs.check_version.outputs.utils_aarch64_exists != 'true'))
+        uses: softprops/action-gh-release@v3
+        with:
+          name: "Fedora ${{ env.FEDORA_RELEASE }}, ZFS ${{ env.ZFS_VERSION }}, userland"
+          tag_name: "zfs-${{ env.ZFS_VERSION }}.${{ env.ARCH }}"
+          files: zfs-${{ env.ZFS_VERSION }}-utils/*.rpm
